@@ -135,6 +135,9 @@ assert.deepEqual(
   calculateProcessingAgentWorkloads(
     [
       { fileType: 'Visa', status: 'PROCESSING', destination: 'Canada', assignedTo: 'Alice' },
+      { fileType: 'Visa', status: 'DOCS_PENDING', destination: 'Canada', assignedTo: 'Alice' },
+      { fileType: 'Visa', status: 'PAYMENT_PENDING', destination: 'Canada', assignedTo: 'Alice' },
+      { fileType: 'Visa', status: 'FOLLOW_UP', destination: 'Canada', assignedTo: 'Alice' },
       { fileType: 'Visa', status: 'DONE', destination: 'Canada', assignedTo: 'Alice' },
       { fileType: 'Visa', status: 'RECEIVED_SALES', destination: 'Canada', assignedTo: 'Ben' },
       { fileType: 'Air Ticket', status: 'PROCESSING', destination: 'Canada', assignedTo: 'Ben' },

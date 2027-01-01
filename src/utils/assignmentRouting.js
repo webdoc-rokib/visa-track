@@ -18,7 +18,7 @@ export const calculateProcessingAgentWorkloads = (files, agents, workRanks = {})
     const reservedFamilyAssignee = file?.familyGroupId ? file.familyGroupAssignedTo : '';
     const assignee = reservedFamilyAssignee || file?.assignedTo;
     const workload = workloads.get(assignee);
-    if (!workload || (file.fileType && file.fileType !== 'Visa') || file.status === 'DONE' || file.status === 'SUBMITTED' || (
+    if (!workload || (file.fileType && file.fileType !== 'Visa') || ['DONE', 'SUBMITTED', 'DOCS_PENDING', 'PAYMENT_PENDING', 'FOLLOW_UP'].includes(file.status) || (
       file.status === 'RECEIVED_SALES' && !reservedFamilyAssignee
     )) continue;
 
