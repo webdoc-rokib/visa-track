@@ -206,6 +206,7 @@ These are likely-match warnings, not definitive identity matching. Admin pair re
 ## 9. UI and implementation conventions
 
 - Main screens are selected by string IDs in `activeTab`; desktop uses top-level and “More” navigation, mobile uses a sidebar. When adding a screen, wire both relevant navigation surfaces and tab rendering.
+- The Processing Tracker supports Admin-only bulk file deletion by selected/visible rows. Reuse the per-file Firestore transaction so deleting a family member also updates or removes its family group document; process multiple members sequentially to avoid conflicting group membership writes.
 - Most visual styling is Tailwind utility classes with a `darkMode` branch. Reuse existing theme classes and shared primitives.
 - Modal wrappers use `.modal-backdrop` in `src/index.css`. The backdrop scrolls on small screens, the dialog caps height and scrolls internally, and desktop centers the dialog. Keep this behavior when adding dialogs.
 - Reuse existing components/helpers for cards, status labels, invoice helpers, date conversion, duplicate review, and assignment.

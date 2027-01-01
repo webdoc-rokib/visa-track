@@ -1666,36 +1666,63 @@ export default function VisaTrackApp() {
     }
   };
 
+  const deleteFileById = async (fileId) => {
+    const fileRef = doc(db, 'artifacts', appId, 'public', 'data', 'visa_files', fileId);
+    await runTransaction(db, async transaction => {
+      const fileSnapshot = await transaction.get(fileRef);
+      if (!fileSnapshot.exists()) return;
+      const familyGroupId = fileSnapshot.data().familyGroupId;
+      const familyGroupRef = familyGroupId
+        ? doc(db, 'artifacts', appId, 'public', 'data', 'visa_family_groups', familyGroupId)
+        : null;
+      const familyGroupSnapshot = familyGroupRef ? await transaction.get(familyGroupRef) : null;
+      transaction.delete(fileRef);
+      if (familyGroupSnapshot?.exists()) {
+        const remainingMemberIds = (familyGroupSnapshot.data().memberFileIds || []).filter(id => id !== fileId);
+        if (remainingMemberIds.length === 0) transaction.delete(familyGroupRef);
+        else transaction.update(familyGroupRef, {
+          memberFileIds: remainingMemberIds,
+          updatedAt: serverTimestamp()
+        });
+      }
+    });
+  };
+
   const requestDeleteFile = (fileId) => { setFileToDelete(fileId); setDeleteConfirmOpen(true); };
 
   const confirmDeleteFile = async () => {
     if (!fileToDelete) return;
     try {
-      const fileRef = doc(db, 'artifacts', appId, 'public', 'data', 'visa_files', fileToDelete);
-      await runTransaction(db, async transaction => {
-        const fileSnapshot = await transaction.get(fileRef);
-        if (!fileSnapshot.exists()) return;
-        const familyGroupId = fileSnapshot.data().familyGroupId;
-        const familyGroupRef = familyGroupId
-          ? doc(db, 'artifacts', appId, 'public', 'data', 'visa_family_groups', familyGroupId)
-          : null;
-        const familyGroupSnapshot = familyGroupRef ? await transaction.get(familyGroupRef) : null;
-        transaction.delete(fileRef);
-        if (familyGroupSnapshot?.exists()) {
-          const remainingMemberIds = (familyGroupSnapshot.data().memberFileIds || []).filter(id => id !== fileToDelete);
-          if (remainingMemberIds.length === 0) transaction.delete(familyGroupRef);
-          else transaction.update(familyGroupRef, {
-            memberFileIds: remainingMemberIds,
-            updatedAt: serverTimestamp()
-          });
-        }
-      });
+      await deleteFileById(fileToDelete);
       setDeleteConfirmOpen(false);
       setFileToDelete(null);
     } catch (err) {
       console.error("Error deleting file:", err);
       alert(`Failed to delete file: ${err.message || 'Please try again.'}`);
     }
+  };
+
+  const bulkDeleteFiles = async (fileIds) => {
+    if (appUser?.role !== ROLES.ADMIN) {
+      alert('Only admins can bulk delete files.');
+      return [];
+    }
+    const uniqueIds = [...new Set(fileIds.filter(id => typeof id === 'string' && id))];
+    const deletedIds = [];
+    const failedIds = [];
+    for (const fileId of uniqueIds) {
+      try {
+        await deleteFileById(fileId);
+        deletedIds.push(fileId);
+      } catch (error) {
+        console.error(`Failed to bulk delete file ${fileId}:`, error);
+        failedIds.push(fileId);
+      }
+    }
+    if (failedIds.length) {
+      alert(`Deleted ${deletedIds.length} file(s). Failed to delete: ${failedIds.join(', ')}. Please retry or delete these individually.`);
+    }
+    return deletedIds;
   };
 
   const openUpdateModal = (file, action) => { 
@@ -2553,6 +2580,7 @@ export default function VisaTrackApp() {
             isAdmin={appUser.role === ROLES.ADMIN}
             processingAgents={allUsers.filter(user => user.role === ROLES.PROCESSING)}
             visaWorkRanks={visaWorkRanks}
+            onBulkDeleteFiles={bulkDeleteFiles}
             onOpenFile={(file) => {
               if (file?.fileId) {
                 setSearchTerm(file.fileId);
@@ -4494,10 +4522,11 @@ function PipelineView({ files, darkMode, onOpenFile }) {
   );
 }
 
-function ProcessingTracker({ files, darkMode, onOpenFile, isAdmin, processingAgents, visaWorkRanks }) {
+function ProcessingTracker({ files, darkMode, onOpenFile, onBulkDeleteFiles, isAdmin, processingAgents, visaWorkRanks }) {
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedFileIds, setSelectedFileIds] = useState([]);
   const [now, setNow] = useState(null);
 
   useEffect(() => {
@@ -4545,6 +4574,34 @@ function ProcessingTracker({ files, darkMode, onOpenFile, isAdmin, processingAge
     if (normalizedSearch && !`${file.fileId || ''} ${file.applicantName || ''} ${file.familyGroupLabel || ''} ${file.familyGroupId || ''}`.toLowerCase().includes(normalizedSearch)) return false;
     return true;
   });
+  const selectedFileIdSet = useMemo(() => new Set(selectedFileIds), [selectedFileIds]);
+  const allVisibleSelected = visibleFiles.length > 0 && visibleFiles.every(file => selectedFileIdSet.has(file.id));
+  const toggleVisibleSelection = () => {
+    setSelectedFileIds(current => {
+      if (allVisibleSelected) {
+        const visibleIds = new Set(visibleFiles.map(file => file.id));
+        return current.filter(id => !visibleIds.has(id));
+      }
+      return [...new Set([...current, ...visibleFiles.map(file => file.id)])];
+    });
+  };
+  const toggleFileSelection = (fileId) => {
+    setSelectedFileIds(current => current.includes(fileId)
+      ? current.filter(id => id !== fileId)
+      : [...current, fileId]);
+  };
+  const handleBulkDelete = async () => {
+    if (!isAdmin || selectedFileIds.length === 0) return;
+    const confirmed = window.confirm(
+      `Permanently delete ${selectedFileIds.length} selected file(s)? This cannot be undone.`
+    );
+    if (!confirmed) return;
+    const deletedIds = await onBulkDeleteFiles(selectedFileIds);
+    setSelectedFileIds(current => current.filter(id => !deletedIds.includes(id)));
+    if (deletedIds.length > 0) {
+      alert(`Deleted ${deletedIds.length} file(s).`);
+    }
+  };
   const agentWorkloads = useMemo(
     () => isAdmin
       ? calculateProcessingAgentWorkloads(files, processingAgents, visaWorkRanks)
@@ -4642,10 +4699,53 @@ function ProcessingTracker({ files, darkMode, onOpenFile, isAdmin, processingAge
       </div>
 
       <div className={`overflow-hidden rounded-xl border ${cardClass}`}>
+        {isAdmin && (
+          <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+            <p className={`text-sm ${textSub}`}>{selectedFileIds.length} file(s) selected</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={toggleVisibleSelection}
+                disabled={visibleFiles.length === 0}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${darkMode ? 'bg-slate-800 text-slate-200 hover:bg-slate-700' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+              >
+                {allVisibleSelected ? 'Deselect visible' : 'Select visible'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedFileIds([])}
+                disabled={selectedFileIds.length === 0}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${darkMode ? 'bg-slate-800 text-slate-200 hover:bg-slate-700' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+              >
+                Clear selection
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDelete}
+                disabled={selectedFileIds.length === 0}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                Delete selected ({selectedFileIds.length})
+              </button>
+            </div>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className={`text-xs uppercase tracking-wide ${darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-50 text-slate-600'}`}>
               <tr>
+                {isAdmin && (
+                  <th className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleVisibleSelection}
+                      aria-label={allVisibleSelected ? 'Deselect visible files' : 'Select visible files'}
+                      disabled={visibleFiles.length === 0}
+                      className="h-4 w-4 rounded accent-blue-600"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3">File</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Type</th>
@@ -4658,6 +4758,17 @@ function ProcessingTracker({ files, darkMode, onOpenFile, isAdmin, processingAge
             <tbody className={textMain}>
               {visibleFiles.map(file => (
                 <tr key={file.id} className={`border-t transition-colors ${darkMode ? 'border-slate-800 hover:bg-slate-800/50' : 'border-slate-100 hover:bg-slate-50'}`}>
+                  {isAdmin && (
+                    <td className="px-4 py-3">
+                      <input
+                        type="checkbox"
+                        checked={selectedFileIdSet.has(file.id)}
+                        onChange={() => toggleFileSelection(file.id)}
+                        aria-label={`Select ${file.fileId || file.applicantName || 'file'}`}
+                        className="h-4 w-4 rounded accent-blue-600"
+                      />
+                    </td>
+                  )}
                   <td className="px-4 py-3">
                     <button
                       onClick={() => onOpenFile?.(file)}
@@ -4688,7 +4799,7 @@ function ProcessingTracker({ files, darkMode, onOpenFile, isAdmin, processingAge
               ))}
               {visibleFiles.length === 0 && (
                 <tr>
-                  <td colSpan="7" className={`px-4 py-10 text-center ${textSub}`}>
+                  <td colSpan={isAdmin ? 8 : 7} className={`px-4 py-10 text-center ${textSub}`}>
                     {trackedFiles.length === 0 ? 'No files are currently in processing.' : 'No files match these filters.'}
                   </td>
                 </tr>
